@@ -36,7 +36,7 @@ const sb=URL_&&window.supabase?supabase.createClient(URL_,KEY):null;
 const T=['profiles','tasks','registrations','achievements','training','programs','promotions'],ST=['لم تبدأ','قيد التنفيذ','مكتملة'];
 const now=new Date().toISOString();
 const TEAMS={Marketing:['Graphic Design','Video Editing','Content Writing','Social Media','Media Buying'],Sales:[],PR:[],HR:[],Operations:[]};
-const PR=['منخفضة','متوسطة','عالية'],PRE={Member:'mem','Team Leader':'tl',Manager:'mgr',Founder:'fnd',CEO:'ceo','Ambassadors Manager':'amm','Ambassadors Team Leader':'atl',Ambassador:'amd'};
+const PR=['منخفضة','متوسطة','عالية','عاجلة'],PRE={Member:'mem','Team Leader':'tl',Manager:'mgr',Founder:'fnd',CEO:'ceo','Ambassadors Manager':'amm','Ambassadors Team Leader':'atl',Ambassador:'amd'};
 const ROLES=Object.keys(PRE),label=p=>p.role==='Manager'?p.team+' Manager':p.role,isHR=p=>p.role==='Manager'&&p.team==='HR',SS=['قيد المراجعة','معتمدة','مرفوضة'];
 const isAmb=p=>p.role.startsWith('Amb'),isLead=p=>/Leader|Manager/.test(p.role);
 const u=(id,name,role,manager,team,pass)=>({id,name,role,manager,team,pass,sub:'',university:'-',phone:'-',email:pass.replace('rxplan','')+'@demo.com',active:true,attendance:80});
@@ -121,6 +121,30 @@ function savePr(id){
  write('pr_deals',{status,reason},id);
 }
 A[PT]=prView;F[PT]=prView;
+const prLead=()=>me.team==='PR'&&['Team Leader','Manager'].includes(me.role);
+const opt=(a,v)=>a.map(([k,l])=>`<option value="${k}" ${k==v?'selected':''}>${l}</option>`).join('');
+const inp=(id,v,ph,type='text',off=false)=>`<input id="${id}" type="${type}" value="${esc(v)}" placeholder="${ph}" aria-label="${ph}" title="${ph}" dir="auto" ${off?'disabled':''}>`;
+const prTasks=team=>{
+ const mates=D.profiles.filter(p=>p.team==='PR'),who_=mates.map(p=>[p.id,esc(p.name)]);
+ const list=D.tasks.filter(t=>team?t.member!==me.id&&mates.some(p=>p.id===t.member):t.member===me.id).sort((a,b)=>(a.status===2)-(b.status===2)||b.priority-a.priority||String(a.deadline).localeCompare(b.deadline));
+ const form=team?`<form data-add="tasks"><select name="member" aria-label="العضو">${opt(who_)}</select><input name="title" placeholder="عنوان المهمة" aria-label="عنوان المهمة" required><input name="description" placeholder="الوصف والتعليمات" aria-label="الوصف"><input name="category" placeholder="التصنيف" aria-label="التصنيف"><select name="priority" aria-label="الأولوية">${opt(PR.map((p,i)=>[i,p]),1)}</select><input name="start_date" type="date" title="تاريخ البدء" aria-label="تاريخ البدء" value="${today}" required><input name="deadline" type="date" title="Deadline" aria-label="Deadline" required><input name="link" type="url" placeholder="رابط مرفق" aria-label="رابط مرفق"><button class="p">إضافة مهمة</button></form>`:'';
+ return form+(list.map(t=>{
+  const i=t.id,done_=t.review===2||t.status===2,state=t.review===1?'تحت المراجعة':t.review===3?'مطلوب تعديل':ST[t.status];
+  const body=team
+   ?`<select id="tm${i}" aria-label="المسؤول">${opt(who_,t.member)}</select>${inp('td'+i,t.deadline,'Deadline','date')}<select id="tp${i}" aria-label="الأولوية">${opt(PR.map((p,n)=>[n,p]),t.priority)}</select>${inp('tf'+i,t.feedback,'ملاحظات القائد')}<button data-tk="${i}" data-act="edit">حفظ</button>${t.review===1?`<button class="p" data-tk="${i}" data-act="ok">قبول</button><button data-tk="${i}" data-act="redo">طلب تعديل</button>`:''}`
+   :`<select id="ts${i}" aria-label="الحالة" ${done_?'disabled':''}>${opt(done_?[[2,ST[2]]]:[[0,ST[0]],[1,ST[1]]],t.status)}</select>${inp('tn'+i,t.note,'ملاحظات التسليم أو طلب توضيح','text',done_)}${inp('tl'+i,t.link,'رابط الشغل','url',done_)}${done_?'':`<button data-tk="${i}" data-act="save">حفظ</button><button class="p" data-tk="${i}" data-act="send">تسليم للمراجعة</button>`}`;
+  return `<details style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px"><summary><b>${esc(t.title)}</b> — ${team?who(t.member)+' — ':''}${state} — ${PR[t.priority]} — ${esc(t.deadline)}${!done_&&t.deadline<today?' <b>(متأخرة)</b>':''}</summary><p>${esc(t.description)} ${t.category?'['+esc(t.category)+']':''}</p>${/^https:/.test(t.link||'')?`<p><a href="${esc(t.link)}" target="_blank" rel="noopener">فتح الرابط</a></p>`:''}${team?`<p>تسليم العضو: ${esc(t.note)||'—'}</p>`:`<p>ملاحظات القائد: ${esc(t.feedback)||'—'}</p>`}<div style="display:flex;flex-wrap:wrap;gap:8px">${body}</div></details>`;
+ }).join('')||'<p>لا توجد مهام بعد</p>');
+};
+function saveTask(id,act){
+ const v=p=>$(p+id).value.trim();let row;
+ if(act==='save')row={status:+v('ts'),note:v('tn'),link:v('tl')};
+ else if(act==='send'){if(!v('tn')&&!v('tl'))return say('اكتب ملاحظات التسليم أو حط رابط الشغل');row={status:1,review:1,note:v('tn'),link:v('tl')}}
+ else if(act==='edit')row={member:v('tm'),deadline:v('td'),priority:+v('tp'),feedback:v('tf')};
+ else if(act==='ok')row={status:2,review:2,feedback:v('tf')};
+ else{if(!v('tf'))return say('اكتب المطلوب تعديله في ملاحظات القائد');row={status:1,review:3,feedback:v('tf')}}
+ write('tasks',row,id);
+}
 async function load(){
  if(sb){
   const res=await Promise.all([...T.map(t=>sb.from(t).select('*')),sb.rpc('board')]);
@@ -147,7 +171,7 @@ function draw(){
  if(!me||!me.active){$('view').innerHTML='<p>حسابك لم يتم تفعيله بعد. تواصل مع الإدارة.</p>';return}
  let P=A;if(me.role==='Founder')P=F;else if(me.role==='CEO'){const{'نظرة عامة':_,...rest}=A;P={'المؤسسة':F['المؤسسة'],'بيانات الموظفين':info,...rest,'التقارير':F['التقارير']}}else if(me.role!=='admin'){P={...E};delete P[isAmb(me)?'':'Promotion & Sales'];if(!isAmb(me))delete P['عمولتي'];if(isLead(me)){const team=people().filter(p=>p.id!==me.id);P['مهام الفريق']=()=>taskForm()+tasksTable(D.tasks.filter(t=>t.member!==me.id),1);P['أداء التيم']=()=>perf(team)}
  if(isHR(me)){delete P['مهام الفريق'];delete P['أداء التيم'];Object.assign(P,{'المؤسسة':()=>org(1),'المبيعات والعمولات':money,'Promotion':()=>promoTable(D.promotions,1),'الموظفين':info,'مهام الموظفين':()=>taskForm()+tasksTable(D.tasks,1,1),'حضور الموظفين':A['الحضور'],'أداء الموظفين':()=>perf(people()),'التقارير':()=>report(1),'الإنجازات والتدريب':A['الإنجازات والتدريب']})}}
- if(me.team==='PR')P={...P,[PT]:prView};
+ if(me.team==='PR'){if(P['مهامي'])P['مهامي']=()=>prTasks(false);if(prLead())P['مهام الفريق']=()=>prTasks(true);P={...P,[PT]:prView}}
  const k=Object.keys(P);
  $('view').innerHTML=`<nav>${k.map((n,i)=>`<button data-tab="${i}" class="${i===tab?'on':''}">${n}</button>`).join('')}</nav><h2>${k[tab]}</h2><p>${esc(label(me))} ${esc(me.team)}</p>${P[k[tab]]()}`;
 }
@@ -160,7 +184,7 @@ async function write(table,row,id){
 }
 const cast=(k,v)=>['status','attendance','amount','priority','state'].includes(k)?+v:['active','paid'].includes(k)?v==='true':k==='manager'?v||null:v;
 document.onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
- if(d.pr){savePr(d.pr)}else if(d.pwf){$('view').innerHTML='<h2>تغيير كلمة السر</h2><form id="pw"><input name="password" type="password" minlength="8" placeholder="كلمة السر الجديدة" aria-label="كلمة السر الجديدة" required><button class="p">حفظ</button></form>'}else if(d.out){if(sb)await sb.auth.signOut();uid=D=me=null;say('');draw()}
+ if(d.tk){saveTask(d.tk,d.act)}else if(d.pr){savePr(d.pr)}else if(d.pwf){$('view').innerHTML='<h2>تغيير كلمة السر</h2><form id="pw"><input name="password" type="password" minlength="8" placeholder="كلمة السر الجديدة" aria-label="كلمة السر الجديدة" required><button class="p">حفظ</button></form>'}else if(d.out){if(sb)await sb.auth.signOut();uid=D=me=null;say('');draw()}
  else if(d.tab){tab=+d.tab;say('');draw()}else if(d.t)write(d.t,{[d.k]:cast(d.k,d.v)},d.id)};
 document.onchange=e=>{const d=e.target.dataset;if(d.t)write(d.t,{[d.k]:cast(d.k,e.target.value)},d.id)};
 document.onsubmit=async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
