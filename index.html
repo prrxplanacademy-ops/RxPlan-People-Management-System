@@ -44,7 +44,7 @@ const demo={profiles:[u('0','مدير النظام','admin',null,'','rxplanadmin
 tasks:[{id:1,member:'3',title:'تصميم بوست التسجيل',status:1,priority:2,deadline:'2027-01-03'},{id:2,member:'6',title:'الترويج في الكلية',status:0,priority:1,deadline:'2027-01-07'}],
 programs:[{id:1,name:'ما وراء الصناعة',price:0,commission:100}],
 registrations:[{id:1,member:'6',student:'طالب تجريبي',program:'ما وراء الصناعة',state:1,amount:100,paid:false,created_at:now}],
-promotions:[],achievements:[],training:[]};
+promotions:[],achievements:[],training:[],pr_deals:[]};
 let D,me,tab=0,uid=null;
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const say=t=>$('msg').textContent=t;
@@ -103,18 +103,37 @@ const E={
 'الترتيب':boardView,
 'مركز التدريب':()=>table(['المادة','الرابط'],D.training.map(t=>[esc(t.title),/^https:/.test(t.url)?`<a href="${esc(t.url)}" target="_blank" rel="noopener">فتح</a>`:'']))
 };
+const PT='Approach & Sponsorship',PS=['Connection','Negotiation','Accepted','Rejected'],PC=['#7A3B06','#0A53A8','#11734B','#B10202'];
+const prView=()=>{
+ const boss=me.role==='admin'||(['Team Leader','Manager'].includes(me.role)&&me.team==='PR'),ro=['CEO','Founder'].includes(me.role);
+ const pick=boss?`<select name="member" aria-label="المسؤول">${people().filter(p=>p.team==='PR').map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>`:`<input type="hidden" name="member" value="${esc(me.id)}">`;
+ const form=ro?'':`<form data-add="pr_deals">${pick}<select name="type" aria-label="النوع"><option>Approach</option><option>Sponsorship</option><option>أخرى</option></select><input name="title" placeholder="Company Name" aria-label="Company Name" required><input name="contact" placeholder="Name" aria-label="Name" required><input name="position" placeholder="Position" aria-label="Position"><button class="p">إضافة</button></form>`;
+ const pill=i=>`background:${PC[i]};color:#fff;border-radius:20px;font-weight:700`;
+ const rows=[...(D.pr_deals||[])].sort((a,b)=>b.id-a.id).map(r=>{const lock=ro||(!boss&&r.member!==me.id);return[who(r.member),esc(r.type),esc(r.title),esc(r.contact),esc(r.position),
+  lock?`<span style="${pill(r.status)};padding:4px 14px">${PS[r.status]}</span>`:`<select id="ps${r.id}" aria-label="Stage" style="${pill(r.status)}" onchange="this.style.background=['${PC.join("','")}'][this.value]">${PS.map((x,i)=>`<option value="${i}" ${i==r.status?'selected':''}>${x}</option>`).join('')}</select>`,
+  lock?esc(r.reason):`<input id="pr${r.id}" value="${esc(r.reason)}" size="40" dir="auto" placeholder="Notes" aria-label="Notes">`,
+  lock?'':`<button data-pr="${r.id}">حفظ</button>`]});
+ return form+table(['Name (Team)','النوع','Company Name','Name','Position','Stage','Notes',''],rows);
+};
+function savePr(id){
+ const status=+$('ps'+id).value,reason=$('pr'+id).value.trim();
+ if(status>1&&!reason)return say(status===2?'اكتب سبب القبول في Notes':'اكتب سبب الرفض في Notes');
+ write('pr_deals',{status,reason},id);
+}
+A[PT]=prView;F[PT]=prView;
 async function load(){
  if(sb){
   const res=await Promise.all([...T.map(t=>sb.from(t).select('*')),sb.rpc('board')]);
   const bad=res.find(r=>r.error);if(bad)return say('تعذر تحميل البيانات: '+bad.error.message);
-  D=Object.fromEntries(T.map((t,i)=>[t,res[i].data]));D.board=res[5].data;
+  D=Object.fromEntries(T.map((t,i)=>[t,res[i].data]));D.board=res[T.length].data;
+  const pr=await sb.from('pr_deals').select('*');D.pr_deals=pr.data||[];
  }else{
   const self=demo.profiles.find(p=>p.id===uid),ids=new Set([uid]);
   for(let i=0;i<3;i++)demo.profiles.forEach(p=>ids.has(p.manager)&&ids.add(p.id));
   demo.profiles.forEach(p=>{const top=['admin','Founder','CEO'].includes(p.role);if(!top&&(isHR(self)||(self.role==='Manager'&&p.team===self.team)||(self.role==='Ambassadors Manager'&&isAmb(p))))ids.add(p.id)});
   const boss=['admin','Founder','CEO'].includes(self.role),see=id=>boss||ids.has(id);
   D={...demo,profiles:demo.profiles.filter(p=>see(p.id))};
-  for(const t of ['tasks','registrations','promotions','achievements'])D[t]=demo[t].filter(r=>see(r.member));
+  for(const t of ['tasks','registrations','promotions','achievements','pr_deals'])D[t]=demo[t].filter(r=>see(r.member));
   D.board=demo.profiles.filter(p=>!['admin','Founder','CEO'].includes(p.role)&&(boss||isHR(self)||(isAmb(self)?isAmb(p):p.team===self.team))).map(p=>{const r=ok(demo.registrations.filter(x=>x.member===p.id)).length;return{name:p.name,regs:r,score:Math.round(done(demo.tasks.filter(t=>t.member===p.id))*(isAmb(p)?.4:.7)+p.attendance*.3+(isAmb(p)?Math.min(r/20,1)*30:0))}}).sort((a,b)=>b.score-a.score);
  }
  me=D.profiles.find(p=>p.id===uid);draw();
@@ -128,6 +147,7 @@ function draw(){
  if(!me||!me.active){$('view').innerHTML='<p>حسابك لم يتم تفعيله بعد. تواصل مع الإدارة.</p>';return}
  let P=A;if(me.role==='Founder')P=F;else if(me.role==='CEO'){const{'نظرة عامة':_,...rest}=A;P={'المؤسسة':F['المؤسسة'],'بيانات الموظفين':info,...rest,'التقارير':F['التقارير']}}else if(me.role!=='admin'){P={...E};delete P[isAmb(me)?'':'Promotion & Sales'];if(!isAmb(me))delete P['عمولتي'];if(isLead(me)){const team=people().filter(p=>p.id!==me.id);P['مهام الفريق']=()=>taskForm()+tasksTable(D.tasks.filter(t=>t.member!==me.id),1);P['أداء التيم']=()=>perf(team)}
  if(isHR(me)){delete P['مهام الفريق'];delete P['أداء التيم'];Object.assign(P,{'المؤسسة':()=>org(1),'المبيعات والعمولات':money,'Promotion':()=>promoTable(D.promotions,1),'الموظفين':info,'مهام الموظفين':()=>taskForm()+tasksTable(D.tasks,1,1),'حضور الموظفين':A['الحضور'],'أداء الموظفين':()=>perf(people()),'التقارير':()=>report(1),'الإنجازات والتدريب':A['الإنجازات والتدريب']})}}
+ if(me.team==='PR')P={...P,[PT]:prView};
  const k=Object.keys(P);
  $('view').innerHTML=`<nav>${k.map((n,i)=>`<button data-tab="${i}" class="${i===tab?'on':''}">${n}</button>`).join('')}</nav><h2>${k[tab]}</h2><p>${esc(label(me))} ${esc(me.team)}</p>${P[k[tab]]()}`;
 }
@@ -140,7 +160,7 @@ async function write(table,row,id){
 }
 const cast=(k,v)=>['status','attendance','amount','priority','state'].includes(k)?+v:['active','paid'].includes(k)?v==='true':k==='manager'?v||null:v;
 document.onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
- if(d.pwf){$('view').innerHTML='<h2>تغيير كلمة السر</h2><form id="pw"><input name="password" type="password" minlength="8" placeholder="كلمة السر الجديدة" aria-label="كلمة السر الجديدة" required><button class="p">حفظ</button></form>'}else if(d.out){if(sb)await sb.auth.signOut();uid=D=me=null;say('');draw()}
+ if(d.pr){savePr(d.pr)}else if(d.pwf){$('view').innerHTML='<h2>تغيير كلمة السر</h2><form id="pw"><input name="password" type="password" minlength="8" placeholder="كلمة السر الجديدة" aria-label="كلمة السر الجديدة" required><button class="p">حفظ</button></form>'}else if(d.out){if(sb)await sb.auth.signOut();uid=D=me=null;say('');draw()}
  else if(d.tab){tab=+d.tab;say('');draw()}else if(d.t)write(d.t,{[d.k]:cast(d.k,d.v)},d.id)};
 document.onchange=e=>{const d=e.target.dataset;if(d.t)write(d.t,{[d.k]:cast(d.k,e.target.value)},d.id)};
 document.onsubmit=async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
