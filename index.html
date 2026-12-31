@@ -145,12 +145,36 @@ function saveTask(id,act){
  else{if(!v('tf'))return say('اكتب المطلوب تعديله في ملاحظات القائد');row={status:1,review:3,feedback:v('tf')}}
  write('tasks',row,id);
 }
+const AS=['حاضر','غائب','بعذر'],CR=['إنجاز المهام والإنتاجية','جودة العمل','الالتزام والمسؤولية','التواصل','العمل الجماعي','المبادرة وحل المشكلات','التطور المهني'];
+const team_=()=>D.profiles.filter(p=>p.team==='PR'&&p.id!==me.id);
+const rate=a=>{const n=a.filter(x=>x.state!==2).length;return n?Math.round(a.filter(x=>x.state===0).length/n*100)+'%':'N/A'};
+const score=e=>Math.round(e.scores.reduce((a,b)=>a+b,0)/35*100)+'%';
+const evs=()=>[...(D.pr_events||[])].sort((a,b)=>b.event_date.localeCompare(a.event_date));
+const leadAtt=()=>`<form data-add="pr_events"><input name="title" placeholder="اسم الاجتماع أو التدريب" aria-label="الاسم" required><input name="event_date" type="date" aria-label="التاريخ" required><button class="p">إضافة</button></form>`+table(['العضو','نسبة الحضور'],team_().map(p=>[esc(p.name),rate(D.pr_att.filter(a=>a.member===p.id))]))+evs().map(e=>`<details style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px"><summary><b>${esc(e.title)}</b> — ${e.event_date}</summary>${table(['العضو','الحضور'],team_().map(p=>{const c=D.pr_att.find(a=>a.event_id===e.id&&a.member===p.id);return[esc(p.name),`<select data-ea="${e.id}" data-m="${p.id}" aria-label="الحضور">${opt([['','—'],...AS.map((x,i)=>[i,x])],c?c.state:'')}</select>`]}))}<button class="p" data-ev="${e.id}">حفظ الحضور</button></details>`).join('');
+const myAtt=()=>{const m=D.pr_att.filter(a=>a.member===me.id),n=i=>m.filter(a=>a.state===i).length;return stats([['نسبة الحضور',rate(m)],['الإجمالي',m.length],...AS.map((x,i)=>[x,n(i)])])+table(['الاجتماع','التاريخ','الحالة'],evs().flatMap(e=>m.filter(a=>a.event_id===e.id).map(a=>[esc(e.title),e.event_date,AS[a.state]])))};
+const evalRows=(list,names)=>table([...(names?['العضو']:[]),'الفترة','النتيجة','المقيّم','التاريخ','الملاحظات','الحالة'],[...list].sort((a,b)=>b.id-a.id).map(e=>[...(names?[who(e.member)]:[]),esc(e.period),score(e),who(e.evaluator)||'—',e.updated_at.slice(0,10),esc(e.feedback),e.final?'منشور':'مسودة']));
+const leadEval=()=>`<form data-add="pr_eval"><select name="member" aria-label="العضو">${opt(team_().map(p=>[p.id,esc(p.name)]))}</select><input name="period" type="month" aria-label="فترة التقييم" required>${CR.map((c,i)=>`<label>${c} <select name="c${i}" required>${opt([['','—'],...[1,2,3,4,5].map(n=>[n,n])],'')}</select></label>`).join('')}<input name="feedback" placeholder="ملاحظات مكتوبة" aria-label="ملاحظات"><label><input type="checkbox" name="final"> نشر للعضو (لا يمكن تعديله بعدها)</label><button class="p">حفظ التقييم</button></form>`+evalRows(D.pr_evals,1);
+const myEval=()=>{const l=D.pr_evals.filter(e=>e.member===me.id&&e.final).sort((a,b)=>b.period.localeCompare(a.period)),e=l[0];return stats([['آخر تقييم',e?score(e):'N/A']])+(e?table(['المعيار','التقييم من 5'],CR.map((c,i)=>[c,e.scores[i]])):'')+evalRows(l)};
+async function saveEval(v){
+ const row={member:v.member,period:v.period,scores:CR.map((c,i)=>+v['c'+i]),feedback:v.feedback,final:!!v.final,evaluator:me.id,updated_at:new Date().toISOString()};
+ const{error}=await sb.from('pr_evaluations').upsert(row,{onConflict:'member,period'});
+ if(error)return say('لم يتم الحفظ: '+error.message);
+ say('تم الحفظ');await load();
+}
+async function saveAtt(id){
+ const rows=[...document.querySelectorAll(`[data-ea="${id}"]`)].filter(e=>e.value!=='').map(e=>({event_id:+id,member:e.dataset.m,state:+e.value}));
+ if(!rows.length)return say('اختار حالة الحضور');
+ const{error}=await sb.from('pr_attendance').upsert(rows,{onConflict:'event_id,member'});
+ if(error)return say('لم يتم الحفظ: '+error.message);
+ await load();say('تم حفظ الحضور');
+}
 async function load(){
  if(sb){
   const res=await Promise.all([...T.map(t=>sb.from(t).select('*')),sb.rpc('board')]);
   const bad=res.find(r=>r.error);if(bad)return say('تعذر تحميل البيانات: '+bad.error.message);
   D=Object.fromEntries(T.map((t,i)=>[t,res[i].data]));D.board=res[T.length].data;
   const pr=await sb.from('pr_deals').select('*');D.pr_deals=pr.data||[];
+  for(const[k,t]of[['pr_events','pr_events'],['pr_att','pr_attendance'],['pr_evals','pr_evaluations']])D[k]=(await sb.from(t).select('*')).data||[];
  }else{
   const self=demo.profiles.find(p=>p.id===uid),ids=new Set([uid]);
   for(let i=0;i<3;i++)demo.profiles.forEach(p=>ids.has(p.manager)&&ids.add(p.id));
@@ -171,7 +195,7 @@ function draw(){
  if(!me||!me.active){$('view').innerHTML='<p>حسابك لم يتم تفعيله بعد. تواصل مع الإدارة.</p>';return}
  let P=A;if(me.role==='Founder')P=F;else if(me.role==='CEO'){const{'نظرة عامة':_,...rest}=A;P={'المؤسسة':F['المؤسسة'],'بيانات الموظفين':info,...rest,'التقارير':F['التقارير']}}else if(me.role!=='admin'){P={...E};delete P[isAmb(me)?'':'Promotion & Sales'];if(!isAmb(me))delete P['عمولتي'];if(isLead(me)){const team=people().filter(p=>p.id!==me.id);P['مهام الفريق']=()=>taskForm()+tasksTable(D.tasks.filter(t=>t.member!==me.id),1);P['أداء التيم']=()=>perf(team)}
  if(isHR(me)){delete P['مهام الفريق'];delete P['أداء التيم'];Object.assign(P,{'المؤسسة':()=>org(1),'المبيعات والعمولات':money,'Promotion':()=>promoTable(D.promotions,1),'الموظفين':info,'مهام الموظفين':()=>taskForm()+tasksTable(D.tasks,1,1),'حضور الموظفين':A['الحضور'],'أداء الموظفين':()=>perf(people()),'التقارير':()=>report(1),'الإنجازات والتدريب':A['الإنجازات والتدريب']})}}
- if(me.team==='PR'){if(P['مهامي'])P['مهامي']=()=>prTasks(false);if(prLead())P['مهام الفريق']=()=>prTasks(true);P={...P,[PT]:prView}}
+ if(me.team==='PR'){if(P['مهامي'])P['مهامي']=()=>prTasks(false);if(prLead())P['مهام الفريق']=()=>prTasks(true);if(P['حضوري'])P['حضوري']=myAtt;P['تقييمي']=myEval;if(prLead()){P['اجتماعات وحضور PR']=leadAtt;P['تقييم الأعضاء']=leadEval}P={...P,[PT]:prView}}
  const k=Object.keys(P);
  $('view').innerHTML=`<nav>${k.map((n,i)=>`<button data-tab="${i}" class="${i===tab?'on':''}">${n}</button>`).join('')}</nav><h2>${k[tab]}</h2><p>${esc(label(me))} ${esc(me.team)}</p>${P[k[tab]]()}`;
 }
@@ -184,13 +208,14 @@ async function write(table,row,id){
 }
 const cast=(k,v)=>['status','attendance','amount','priority','state'].includes(k)?+v:['active','paid'].includes(k)?v==='true':k==='manager'?v||null:v;
 document.onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
- if(d.tk){saveTask(d.tk,d.act)}else if(d.pr){savePr(d.pr)}else if(d.pwf){$('view').innerHTML='<h2>تغيير كلمة السر</h2><form id="pw"><input name="password" type="password" minlength="8" placeholder="كلمة السر الجديدة" aria-label="كلمة السر الجديدة" required><button class="p">حفظ</button></form>'}else if(d.out){if(sb)await sb.auth.signOut();uid=D=me=null;say('');draw()}
+ if(d.ev){saveAtt(d.ev)}else if(d.tk){saveTask(d.tk,d.act)}else if(d.pr){savePr(d.pr)}else if(d.pwf){$('view').innerHTML='<h2>تغيير كلمة السر</h2><form id="pw"><input name="password" type="password" minlength="8" placeholder="كلمة السر الجديدة" aria-label="كلمة السر الجديدة" required><button class="p">حفظ</button></form>'}else if(d.out){if(sb)await sb.auth.signOut();uid=D=me=null;say('');draw()}
  else if(d.tab){tab=+d.tab;say('');draw()}else if(d.t)write(d.t,{[d.k]:cast(d.k,d.v)},d.id)};
 document.onchange=e=>{const d=e.target.dataset;if(d.t)write(d.t,{[d.k]:cast(d.k,e.target.value)},d.id)};
 document.onsubmit=async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
  if(f.id==='login'){let id;if(sb){const{data}=await sb.auth.signInWithPassword(v);id=data.user?.id}else id=demo.profiles.find(p=>p.email===v.email.trim()&&p.pass===v.password)?.id;if(!id)return say('الإيميل أو كلمة السر غير صحيحة');uid=id;tab=0;say('');load()}
  else if(f.id==='pw'){if(sb){const{error}=await sb.auth.updateUser(v);if(error)return say('لم يتم التغيير: '+error.message)}else me.pass=v.password;draw();say('تم تغيير كلمة السر')}
  else if(f.dataset.add==='member')addMember(v);
+ else if(f.dataset.add==='pr_eval')saveEval(v);
  else write(f.dataset.add,f.dataset.add==='tasks'?{...v,priority:+v.priority}:v)};
 async function addMember({rnd,...v}){
  let n=D.profiles.filter(p=>p.role===v.role).length+1;
